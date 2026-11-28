@@ -44,11 +44,14 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
     /** Via 的包名：CN/国内版 mark.via，Google Play 版 mark.via.gp */
     private static final String[] TARGET_PACKAGES = {"mark.via", "mark.via.gp"};
 
-    // ---- 精准路径用到的符号（Via 7.3.3 ~ 7.3.4 实测一致）----
-    private static final String MENU_BUILDER_CLASS = "w5.k";
-    private static final String SHOW_AT_METHOD = "g0";          // void g0(int x, int y)
-    private static final String ANCHOR_METHOD_VIEW = "i0";      // i0(View, int, int) 锚在控件上
-    private static final String ANCHOR_METHOD_SIMPLE = "h0";    // h0(View)
+    /**
+     * 精准路径的候选目标（新版本在前）：{菜单构造类, 手指定位方法, 控件锚定(View), 控件锚定(View,int,int)}
+     * Via 每次发版都会重排 R8 名字——7.5.0 把 w5.k/g0 变成了 q5.k/i0，所以按版本列候选，谁在就用谁。
+     */
+    private static final String[][] TARGETS = {
+            {"q5.k", "i0", "j0", "k0"},   // Via 7.5.0+
+            {"w5.k", "g0", "h0", "i0"},   // Via 7.3.3 ~ 7.3.4
+    };
     private static final String F_DIALOG = "a";                 // Dialog
     private static final String F_CONTENT_H = "c";              // int 内容区高度
     private static final String F_CONTENT_TOP = "e";            // int 内容区顶部屏幕 y
@@ -108,35 +111,40 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
     // ================================================================
 
     private boolean installPrimaryHook(XC_LoadPackage.LoadPackageParam lpparam) {
-        try {
-            XposedHelpers.findAndHookMethod(
-                    MENU_BUILDER_CLASS, lpparam.classLoader, SHOW_AT_METHOD,
-                    int.class, int.class, new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            if (Boolean.TRUE.equals(VIEW_ANCHORED.get())) {
-                                return;
+        for (String[] target : TARGETS) {
+            final String builder = target[0];
+            final String showAt = target[1];
+            try {
+                XposedHelpers.findAndHookMethod(
+                        builder, lpparam.classLoader, showAt,
+                        int.class, int.class, new XC_MethodHook() {
+                            @Override
+                            protected void afterHookedMethod(MethodHookParam param) {
+                                if (Boolean.TRUE.equals(VIEW_ANCHORED.get())) {
+                                    return;
+                                }
+                                try {
+                                    reposition(param);
+                                } catch (Throwable t) {
+                                    XposedBridge.log(TAG + "重新定位失败: " + t);
+                                }
                             }
-                            try {
-                                reposition(param);
-                            } catch (Throwable t) {
-                                XposedBridge.log(TAG + "重新定位失败: " + t);
-                            }
-                        }
-                    });
-            XposedBridge.log(TAG + "精准路径已挂钩 " + MENU_BUILDER_CLASS + "." + SHOW_AT_METHOD + "(int,int)");
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "精准挂钩失败: " + t);
-            return false;
+                        });
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + "候选 " + builder + "." + showAt + " 不可用: " + t);
+                continue;
+            }
+            XposedBridge.log(TAG + "精准路径已挂钩 " + builder + "." + showAt + "(int,int)");
+            flagAnchorCalls(lpparam.classLoader, builder, target[2], View.class);
+            flagAnchorCalls(lpparam.classLoader, builder, target[3], View.class, int.class, int.class);
+            return true;
         }
-
-        flagAnchorCalls(lpparam.classLoader, ANCHOR_METHOD_SIMPLE, View.class);
-        flagAnchorCalls(lpparam.classLoader, ANCHOR_METHOD_VIEW, View.class, int.class, int.class);
-        return true;
+        XposedBridge.log(TAG + "所有候选目标都不存在（Via 又改名了），走兜底路径");
+        return false;
     }
 
-    /** i0/h0 都是「以控件为锚点」定位，标记出来让 g0 跳过改写。 */
-    private void flagAnchorCalls(ClassLoader cl, String method, Class<?>... params) {
+    /** 控件锚定入口（7.3.x 是 h0/i0，7.5.0 是 j0/k0），标记出来让手指定位方法跳过改写。 */
+    private void flagAnchorCalls(ClassLoader cl, String className, String method, Class<?>... params) {
         XC_MethodHook flag = new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
@@ -152,7 +160,7 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
         System.arraycopy(params, 0, args, 0, params.length);
         args[params.length] = flag;
         try {
-            XposedHelpers.findAndHookMethod(MENU_BUILDER_CLASS, cl, method, args);
+            XposedHelpers.findAndHookMethod(className, cl, method, args);
         } catch (Throwable t) {
             XposedBridge.log(TAG + "挂钩 " + method + "() 失败: " + t);
         }

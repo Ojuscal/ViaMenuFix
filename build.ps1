@@ -7,8 +7,8 @@
 $ErrorActionPreference = 'Continue'   # 原生命令的 warning 走 stderr 属正常，用 $LASTEXITCODE 判断成败
 
 $ROOT = $PSScriptRoot
-$VERSION_NAME = if ($env:VERSION_NAME) { $env:VERSION_NAME } else { '1.1.0' }
-$VERSION_CODE = if ($env:VERSION_CODE) { $env:VERSION_CODE } else { '2' }
+$VERSION_NAME = if ($env:VERSION_NAME) { $env:VERSION_NAME } else { '1.2.0' }
+$VERSION_CODE = if ($env:VERSION_CODE) { $env:VERSION_CODE } else { '3' }
 
 # ---- 定位 SDK ----
 $SDK = if ($env:ANDROID_HOME) { $env:ANDROID_HOME }

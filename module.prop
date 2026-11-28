@@ -1,7 +1,7 @@
 id=io.github.ojuscal.viamenufix
 name=Via Long-Press Menu Fix
-version=v1.1.0
-versionCode=2
+version=v1.2.0
+versionCode=3
 author=Fus
-description=Force Via's long-press menu to always expand downwards from the finger, clamped to stay fully visible. Supports Via 7.3.3 (mark.via / mark.via.gp) and 7.3.4.
+description=Force Via's long-press menu to always expand downwards from the finger, clamped to stay fully visible. Supports Via 7.3.3 ~ 7.3.4 and 7.5.0 (mark.via / mark.via.gp).
 updateJson=https://raw.githubusercontent.com/Ojuscal/ViaMenuFix/main/update.json
