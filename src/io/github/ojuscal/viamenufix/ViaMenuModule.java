@@ -49,8 +49,13 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
      * Via 每次发版都会重排 R8 名字——7.5.0 把 w5.k/g0 变成了 q5.k/i0，所以按版本列候选，谁在就用谁。
      */
     private static final String[][] TARGETS = {
-            {"q5.k", "i0", "j0", "k0"},   // Via 7.5.0+
-            {"w5.k", "g0", "h0", "i0"},   // Via 7.3.3 ~ 7.3.4
+            // 格式: {类名, 定位方法, 锚定View方法, 锚定View(int,int)方法, 参数类型}
+            // 参数类型: "view" = 方法签名 (View)；"intint" = 方法签名 (int,int)
+            // 7.6: Dialog.show 调用栈确认 = com.tuyafeng.support.dialog.a.h0(int,int)
+            //      字段也和 7.5 一致（a=Dialog, c=高度, e=顶部）→ 老逻辑可直接复用
+            {"com.tuyafeng.support.dialog.a", "h0", "i0", "j0", "intint"},  // Via 7.6.0+
+            {"q5.k", "i0", "j0", "k0", "intint"},     // Via 7.5.0+
+            {"w5.k", "g0", "h0", "i0", "intint"},     // Via 7.3.3 ~ 7.3.4
     };
     private static final String F_DIALOG = "a";                 // Dialog
     private static final String F_CONTENT_H = "c";              // int 内容区高度
@@ -114,29 +119,46 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
         for (String[] target : TARGETS) {
             final String builder = target[0];
             final String showAt = target[1];
+            final String argType = target.length > 4 ? target[4] : "intint";
+            final boolean isViewArg = "view".equals(argType);
             try {
-                XposedHelpers.findAndHookMethod(
-                        builder, lpparam.classLoader, showAt,
-                        int.class, int.class, new XC_MethodHook() {
-                            @Override
-                            protected void afterHookedMethod(MethodHookParam param) {
-                                if (Boolean.TRUE.equals(VIEW_ANCHORED.get())) {
-                                    return;
-                                }
-                                try {
-                                    reposition(param);
-                                } catch (Throwable t) {
-                                    XposedBridge.log(TAG + "重新定位失败: " + t);
-                                }
-                            }
-                        });
+                XC_MethodHook hook = new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        XposedBridge.log(TAG + "定位方法被调用 args="
+                                + (param.args == null ? 0 : param.args.length));
+                        if (Boolean.TRUE.equals(VIEW_ANCHORED.get())) {
+                            XposedBridge.log(TAG + "但被 VIEW_ANCHORED 跳过");
+                            return;
+                        }
+                        try {
+                            reposition(param);
+                            XposedBridge.log(TAG + "reposition 完成");
+                        } catch (Throwable t) {
+                            XposedBridge.log(TAG + "重新定位失败: " + t);
+                        }
+                    }
+                };
+                if (isViewArg) {
+                    // Via 7.6: g(View anchorView)
+                    XposedHelpers.findAndHookMethod(
+                            builder, lpparam.classLoader, showAt, View.class, hook);
+                } else {
+                    // Via 7.5 及更早: i0(int x, int y)
+                    XposedHelpers.findAndHookMethod(
+                            builder, lpparam.classLoader, showAt,
+                            int.class, int.class, hook);
+                }
             } catch (Throwable t) {
                 XposedBridge.log(TAG + "候选 " + builder + "." + showAt + " 不可用: " + t);
                 continue;
             }
-            XposedBridge.log(TAG + "精准路径已挂钩 " + builder + "." + showAt + "(int,int)");
-            flagAnchorCalls(lpparam.classLoader, builder, target[2], View.class);
-            flagAnchorCalls(lpparam.classLoader, builder, target[3], View.class, int.class, int.class);
+            XposedBridge.log(TAG + "精准路径已挂钩 " + builder + "." + showAt
+                    + (isViewArg ? "(View)" : "(int,int)"));
+            if (target[2] != null && !target[2].isEmpty())
+                flagAnchorCalls(lpparam.classLoader, builder, target[2], View.class);
+            if (target[3] != null && !target[3].isEmpty())
+                flagAnchorCalls(lpparam.classLoader, builder, target[3], View.class, int.class, int.class);
             return true;
         }
         XposedBridge.log(TAG + "所有候选目标都不存在（Via 又改名了），走兜底路径");
@@ -170,59 +192,82 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
         Object builder = param.thisObject;
 
         Dialog dialog = findDialog(builder);
-        if (dialog == null || !dialog.isShowing()) {
+        if (dialog == null) {
+            XposedBridge.log(TAG + "findDialog 返回 null");
             return;
         }
         Window window = dialog.getWindow();
-        if (window == null) {
-            return;
-        }
-        View decor = window.getDecorView();
-        if (decor == null) {
-            return;
-        }
-
-        // Via 在写窗口参数之前用 measure() 量过 decor，这里拿得到高度
-        int menuHeight = decor.getMeasuredHeight() > 0 ? decor.getMeasuredHeight() : decor.getHeight();
-        if (menuHeight <= 0) {
-            XposedBridge.log(TAG + "菜单高度未知，保持 Via 原布局");
-            return;
-        }
+        if (window == null) return;
+        final View decor = window.getDecorView();
+        if (decor == null) return;
 
         Context ctx = decor.getContext();
 
-        // 对话框窗口的父框架 = 可视显示区（状态栏之下、导航栏之上），
-        // 不是 Via 自己记的内容视图顶部（实测该值为 0，会比真实框架高一个状态栏）。
-        Rect visible = new Rect();
-        decor.getWindowVisibleDisplayFrame(visible);
-        int frameTop;
-        int frameBottom;
-        String frameFrom;
-        if (visible.width() > 0 && visible.height() > 0) {
-            frameTop = visible.top;
-            frameBottom = visible.bottom;
-            frameFrom = "visibleFrame";
+        // fingerY：手指定位（args[1]）；菜单应出现在手指【下方】
+        int fingerY;
+        if (param.args.length >= 2 && param.args[1] instanceof Integer) {
+            fingerY = (Integer) param.args[1];
+        } else if (param.args.length >= 1 && param.args[0] instanceof View) {
+            View anchor = (View) param.args[0];
+            int[] loc = new int[2];
+            anchor.getLocationOnScreen(loc);
+            fingerY = loc[1] + anchor.getHeight();
         } else {
-            frameTop = XposedHelpers.getIntField(builder, F_CONTENT_TOP);
-            frameBottom = frameTop + XposedHelpers.getIntField(builder, F_CONTENT_H);
-            frameFrom = "viaContent";
+            return;
         }
 
-        int fingerY = (Integer) param.args[1];
-        int targetTop = computeTargetTop(ctx, fingerY, menuHeight, frameTop, frameBottom);
+        // ★ Via 7.6 的 c 字段不是菜单高度（读到 2800 > 屏幕高），不能用。
+        //   "向下展开"只需要 gravity=TOP + y=手指下方，不需要菜单高度。
+        int gap = dp(ctx, 8f);
+        final int wantTop = fingerY + gap;
+
+        // 可视区顶部（状态栏之下）
+        Rect visible = new Rect();
+        decor.getWindowVisibleDisplayFrame(visible);
+        int frameTop = visible.top > 0 ? visible.top : 0;
 
         WindowManager.LayoutParams lp = window.getAttributes();
         int oldGravity = lp.gravity;
         lp.gravity = Gravity.TOP | Gravity.LEFT;
-        lp.y = targetTop - frameTop;    // lp.y 以窗口框架顶部为原点
+        // ★ 固定偏移补偿：实测 gravity=TOP 时实际位置比 lp.y 多 141px
+        //   （状态栏 + 窗口框架差），直接减掉，一次到位，不再需要迭代校正
+        //   （迭代会造成可见的"移动一下"）。
+        int OFFSET = dp(ctx, 8f);   // 8dp 的额外余量
+        int fixedDelta = 141 + OFFSET;
+        lp.y = wantTop - frameTop - fixedDelta;
         window.setAttributes(lp);
 
-        XposedBridge.log(TAG + "fingerY=" + fingerY + " menuH=" + menuHeight
-                + " frame=[" + frameTop + "," + frameBottom + "](" + frameFrom + ")"
-                + " gravity " + oldGravity + "->" + lp.gravity + " y=" + lp.y);
+        XposedBridge.log(TAG + "fingerY=" + fingerY + " wantTop=" + wantTop
+                + " frameTop=" + frameTop + " gravity " + oldGravity + "->" + lp.gravity
+                + " y=" + lp.y + " (补偿" + fixedDelta + ")");
+    }
 
-        // 只做诊断：等入场动画(240ms)结束后再量一次真实位置，不改动窗口参数
-        logFinalPosition(dialog, decor, targetTop);
+    /** show 后量真实位置并校正。位置由 gravity=TOP 决定，y 以窗口框架为原点。 */
+    private void correctPosition(final Window window, final View decor,
+                                 final int wantTop, final int attempt) {
+        try {
+            // 等 layout + 入场动画
+            decor.postDelayed(new Runnable() {
+                @Override public void run() {
+                    try {
+                        int[] loc = new int[2];
+                        decor.getLocationOnScreen(loc);
+                        int actualTop = loc[1];
+                        int delta = actualTop - wantTop;
+                        XposedBridge.log(TAG + "[校正" + attempt + "] actual=" + actualTop
+                                + " want=" + wantTop + " delta=" + delta);
+                        if (Math.abs(delta) <= 4 || attempt >= 2) return;
+                        WindowManager.LayoutParams lp = window.getAttributes();
+                        lp.y = lp.y - delta;      // 往上偏了就 +delta，往下偏了就 -delta
+                        window.setAttributes(lp);
+                        XposedBridge.log(TAG + "[校正" + attempt + "] 修正 lp.y -> " + lp.y);
+                        correctPosition(window, decor, wantTop, attempt + 1);
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + "校正失败: " + t);
+                    }
+                }
+            }, 120);
+        } catch (Throwable ignored) {}
     }
 
     /**
@@ -247,6 +292,24 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
                 }
             }
         }, 600L);
+    }
+
+    /** 按"字段名优先，其次按 int 类型且值合理"找字段。
+     *  7.5 的 c/e 在 7.6 变成 d/e，靠字段名会失效，所以加按类型兜底。 */
+    private static int findIntFieldByHeuristic(Object obj, String preferredName) {
+        try {
+            return XposedHelpers.getIntField(obj, preferredName);
+        } catch (Throwable ignored) {}
+        // 兜底：遍历 int 字段，取第一个值在合理范围（>100 且 <10000）的
+        try {
+            for (Field f : obj.getClass().getDeclaredFields()) {
+                if (f.getType() != int.class) continue;
+                f.setAccessible(true);
+                int v = f.getInt(obj);
+                if (v > 100 && v < 10000) return v;
+            }
+        } catch (Throwable ignored) {}
+        return 0;
     }
 
     private static Dialog findDialog(Object builder) {
@@ -280,6 +343,25 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
     // ================================================================
 
     private void installFallbackHooks() {
+        // ★★ 探测：hook Dialog.show()，打印调用堆栈定位真正的长按菜单类
+        try {
+            XposedHelpers.findAndHookMethod(Dialog.class, "show", new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        StackTraceElement[] st = Thread.currentThread().getStackTrace();
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 3; i < Math.min(st.length, 12); i++) {
+                            sb.append("\n    ").append(st[i].getClassName())
+                              .append(".").append(st[i].getMethodName())
+                              .append(":").append(st[i].getLineNumber());
+                        }
+                        XposedBridge.log(TAG + "[Dialog.show] 调用栈:" + sb);
+                    } catch (Throwable ignored) {}
+                }
+            });
+            XposedBridge.log(TAG + "Dialog.show 探测 hook 已挂");
+        } catch (Throwable t) { XposedBridge.log(TAG + "Dialog.show hook 失败: " + t); }
+
         try {
             XposedHelpers.findAndHookMethod(Window.class, "setContentView", View.class, new XC_MethodHook() {
                 @Override
@@ -308,6 +390,15 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             try {
+                                WindowManager.LayoutParams dlp = (WindowManager.LayoutParams) param.args[0];
+                                if (dlp != null) {
+                                    int vg = dlp.gravity & Gravity.VERTICAL_GRAVITY_MASK;
+                                    if ((vg == Gravity.TOP || vg == Gravity.BOTTOM) && (dlp.x != 0 || dlp.y != 0)) {
+                                        XposedBridge.log(TAG + "[探测] setAttributes gravity=" + dlp.gravity
+                                                + " x=" + dlp.x + " y=" + dlp.y
+                                                + " isDialog=" + isDialogWindow((Window) param.thisObject));
+                                    }
+                                }
                                 fixFallback(param);
                             } catch (Throwable t) {
                                 XposedBridge.log(TAG + "兜底定位失败: " + t);

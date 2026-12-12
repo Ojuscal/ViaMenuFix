@@ -2,6 +2,17 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.0] - 2026-12-10
+
+### 新增/变更
+- **支持 Via 7.6.0 / 7.6.1**：适配新版菜单类 `com.tuyafeng.support.dialog.a`（`h0` 方法），
+  一份模块覆盖 7.3.3 / 7.3.4 / 7.5.0 / 7.6.x。
+- 修正 141px 固定偏移，替代之前迭代式位置校正（避免可见的"移动一下"）。
+- 移除对菜单高度字段 `c` 的依赖（新版读到 2800 > 屏幕高，不可信）。
+
+### 修复
+- `versionCode` 硬编码在 manifest 覆盖 aapt2 参数的问题，直接改 manifest 为 4 / 1.3.0。
+
 ## [1.1.0] - 2026-10-10
 
 ### 新增

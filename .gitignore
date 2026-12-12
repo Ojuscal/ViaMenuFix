@@ -18,3 +18,7 @@
 *.iml
 .DS_Store
 Thumbs.db
+
+# 本地备份/快照（不上传）
+/backups/
+/snapshots/
