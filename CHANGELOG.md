@@ -2,6 +2,14 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.0] - 2026-12-24
+
+### 新增/变更
+- **支持 Via 7.7.0**：适配 `com.tuyafeng.support.dialog.a` 的 `o0(int,int)`（手指定位），
+  锚定方法 `p0(View)` / `n0(View,boolean)`，字段 `a`/`c`/`e` 保持不变。
+  一份模块覆盖 7.3.3 / 7.3.4 / 7.5.0 / 7.6.x / 7.7.0。
+- 修正控件锚定标记 `flagAnchorCalls` 的参数签名为 `(View, boolean)`。
+
 ## [1.3.0] - 2026-12-10
 
 ### 新增/变更

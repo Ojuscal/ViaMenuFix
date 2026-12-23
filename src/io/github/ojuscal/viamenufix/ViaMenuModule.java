@@ -51,6 +51,8 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
     private static final String[][] TARGETS = {
             // 格式: {类名, 定位方法, 锚定View方法, 锚定View(int,int)方法, 参数类型}
             // 参数类型: "view" = 方法签名 (View)；"intint" = 方法签名 (int,int)
+            // 7.7: h0→o0(int,int), i0→p0(View), j0→n0(View,boolean)；字段 a/c/e 不变
+            {"com.tuyafeng.support.dialog.a", "o0", "p0", "n0", "intint"},  // Via 7.7.0+
             // 7.6: Dialog.show 调用栈确认 = com.tuyafeng.support.dialog.a.h0(int,int)
             //      字段也和 7.5 一致（a=Dialog, c=高度, e=顶部）→ 老逻辑可直接复用
             {"com.tuyafeng.support.dialog.a", "h0", "i0", "j0", "intint"},  // Via 7.6.0+
@@ -158,7 +160,7 @@ public class ViaMenuModule implements IXposedHookLoadPackage {
             if (target[2] != null && !target[2].isEmpty())
                 flagAnchorCalls(lpparam.classLoader, builder, target[2], View.class);
             if (target[3] != null && !target[3].isEmpty())
-                flagAnchorCalls(lpparam.classLoader, builder, target[3], View.class, int.class, int.class);
+                flagAnchorCalls(lpparam.classLoader, builder, target[3], View.class, boolean.class);
             return true;
         }
         XposedBridge.log(TAG + "所有候选目标都不存在（Via 又改名了），走兜底路径");
